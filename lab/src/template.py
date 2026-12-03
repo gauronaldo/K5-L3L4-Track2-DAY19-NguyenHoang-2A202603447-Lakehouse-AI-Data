@@ -340,12 +340,27 @@ def run_partition_pruning_drill(warehouse_dir: Optional[Path] = None) -> Dict[st
     append each document's chunks into separate data files by depot/region, and verify
     `explain_pruning(region_prefix='HN', depot_id='HN-CG')` skips non-matching files (`files_pruned >= 2`).
     """
-    _ = warehouse_dir
+    base_dir = _resolve_base_dir(warehouse_dir, "lab19_m5_")
+    catalog = LocalIcebergCatalog(base_dir)
+    table = catalog.create_table(
+        "logix.policy_chunks_partitioned",
+        format_version=2,
+        partition_spec={"depot_buckets": 4, "region_truncate": 2},
+    )
+
+    # One append per depot -> one data file per partition, each with its own partition summary
+    rows_by_depot: Dict[str, List[Dict[str, Any]]] = {}
+    for row in _load_chunks("logix_corpus_v1.json"):
+        rows_by_depot.setdefault(str(row["depot_id"]), []).append(row)
+    for depot_id in sorted(rows_by_depot):
+        table.append_rows(rows_by_depot[depot_id])
+
+    plan = table.explain_pruning(region_prefix="HN", depot_id="HN-CG")
     return {
-        "total_files": 0,
-        "files_scanned": 0,
-        "files_pruned": 0,
-        "matched_chunk_ids": [],
+        "total_files": int(plan["total_files"]),
+        "files_scanned": int(plan["files_scanned"]),
+        "files_pruned": int(plan["files_pruned"]),
+        "matched_chunk_ids": sorted(str(r["chunk_id"]) for r in plan["matched_rows"]),
     }
 
 
